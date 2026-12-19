@@ -1,140 +1,150 @@
 # 8-Floor Elevator Controller
 
-A Verilog elevator controller implemented in **Xilinx Vivado** for the **Digilent Nexys A7-100T** (Artix-7, `XC7A100T-1CSG324C`). It controls an eight-floor elevator model, tracks floor requests, chooses a direction, manages door timing, and responds to safety inputs.
+A Verilog elevator controller implemented in **Xilinx Vivado** for the **Digilent Nexys A7-100T** FPGA board, based on the Artix-7 XC7A100T-1CSG324C. The design models an elevator serving eight floors (0–7), records floor requests, selects a travel direction, controls door timing, and responds to safety-related inputs.
 
-The project is demonstrated on the FPGA board. The repository will include a video showing the board outputs; it does not present simulation results.
+## Project overview
 
-## Project highlights
+The controller is built around a six-state finite state machine (FSM). Floor-call switches create requests that are stored until served. The FSM checks requests above and below the current floor, controls floor-by-floor movement, and manages the door sequence at requested floors.
 
-- Eight floors, numbered 0 through 7
-- LOOK-style request scheduling using a six-state finite state machine
-- Debounced switch and button inputs
-- Door timing and safety-related controls
-- Xilinx Vivado synthesis and FPGA board implementation
-- LEDs, RGB LEDs, and an eight-digit seven-segment display for live status
+A single 100 MHz board clock is used throughout the design. Counters generate one-cycle clock-enable pulses for slower operations such as input debounce, movement timing, door timing, display scanning, and LED blinking.
+
+## Main features
+
+- Eight floor requests, mapped to SW[7:0]
+- Six FSM states: IDLE, MOVE_UP, MOVE_DOWN, DOOR_OPEN, DOOR_CLOSING, and EMERGENCY
+- LOOK-style direction scheduling that serves requests ahead before changing direction
+- Two-flip-flop input synchronizers and switch/button debouncing
+- Latched floor requests with automatic clearing when a floor is served
+- Timed door opening and closing behavior
+- Emergency stop, door hold, force-close, obstruction, and overweight controls
+- Fast operation, maintenance mode, auto-parking, and a floor-0 recall request
+- LED, RGB LED, and multiplexed seven-segment status outputs
 
 ## Architecture and signal flow
 
 ```mermaid
 flowchart TD
-    IN["Board inputs<br/>floor switches, buttons, clock, reset"]
-    RST["Reset synchronizer"]
-    TIMING["clk_en_gen<br/>slow clock-enable pulses"]
-    COND["input_cond<br/>synchronization, debounce, event pulses"]
-    REQ["request_latch<br/>pending floor requests"]
-    FSM["elevator_fsm<br/>state, floor, direction, door timer"]
-    DISP["ssd_mux<br/>eight-digit display"]
+    INPUTS["Board inputs<br/>Clock, reset, switches, buttons"]
+    RESET["Reset synchronizer"]
+    TIMING["clk_en_gen<br/>Clock-enable pulses"]
+    CONDITION["input_cond<br/>Synchronize, debounce, detect events"]
+    REQUESTS["request_latch<br/>pending[7:0]"]
+    FSM["elevator_fsm<br/>Floor, direction, state, door timer"]
+    DISPLAY["ssd_mux<br/>Eight-digit display"]
     RGB["rgb_status<br/>RGB indicators"]
-    LED["LED mapping<br/>requests and movement/door status"]
+    LEDS["LED mapping<br/>Requests and status"]
 
-    IN --> RST
-    IN --> COND
-    RST --> TIMING
-    RST --> COND
-    RST --> REQ
-    RST --> FSM
-    TIMING -->|en_1ms| COND
-    TIMING -->|en_fsm, en_1s| FSM
-    TIMING -->|en_ssd| DISP
-    TIMING -->|en_blink| LED
-    COND -->|floor call pulses| REQ
-    COND -->|safety/control inputs| FSM
-    REQ -->|pending requests| FSM
-    FSM -->|clear served request| REQ
-    FSM -->|timer restart| TIMING
-    FSM -->|floor, direction, state| DISP
-    FSM -->|state| RGB
-    FSM -->|status| LED
-    REQ -->|pending requests| LED
+    INPUTS --> RESET
+    INPUTS --> CONDITION
+    RESET --> TIMING
+    RESET --> CONDITION
+    RESET --> REQUESTS
+    RESET --> FSM
+    TIMING -->|"en_1ms"| CONDITION
+    TIMING -->|"en_fsm, en_1s"| FSM
+    TIMING -->|"en_ssd"| DISPLAY
+    TIMING -->|"en_blink"| LEDS
+    CONDITION -->|"Floor-call pulses"| REQUESTS
+    CONDITION -->|"Safety and control inputs"| FSM
+    REQUESTS -->|"Pending calls"| FSM
+    FSM -->|"Clear served request"| REQUESTS
+    FSM -->|"Timer restart"| TIMING
+    FSM -->|"Floor, direction, state"| DISPLAY
+    FSM -->|"State"| RGB
+    FSM -->|"Door and movement status"| LEDS
+    REQUESTS -->|"Pending-call indicators"| LEDS
 ```
 
+### Module responsibilities
 
+| Module | Responsibility |
+|---|---|
+| elevator_top | Connects modules, synchronizes reset release, and maps signals to board outputs. |
+| clk_en_gen | Generates enable pulses for debounce, movement, door timing, display scanning, and blinking. |
+| input_cond | Synchronizes and debounces switches/buttons, then generates pulses for momentary actions. |
+| request_latch | Stores floor requests in pending[7:0] until they are served. |
+| elevator_fsm | Controls floor movement, direction, doors, auto-parking, and emergency behavior. |
+| ssd_mux | Scans display digits and selects floor, direction, target, and status characters. |
+| rgb_status | Drives RGB indicators based on the current FSM state. |
 
-### Module hierarchy
+## Operating sequence
 
-```text
-elevator_top
-├── clk_en_gen      Generates timing enables from the board clock
-├── input_cond      Synchronizes/debounces inputs and creates event pulses
-├── request_latch   Stores pending floor calls
-├── elevator_fsm    Controls motion, doors, modes, and safety responses
-├── ssd_mux         Scans and drives the seven-segment display
-└── rgb_status      Drives the RGB status indicators
-```
-### Main operating flow
+1. **Condition inputs:** Switches and buttons are synchronized to the FPGA clock and debounced using the 1 ms enable.
+2. **Capture requests:** A debounced rising edge on a floor switch generates a one-cycle pulse. The request latch sets the corresponding pending bit.
+3. **Select direction:** The FSM checks for calls at, above, or below the current floor and chooses its next action.
+4. **Move and serve:** The elevator advances one floor per movement enable. At a requested floor, it opens the door, starts the door timer, and clears the served call.
+5. **Update outputs:** The display, LEDs, and RGB indicators show floor, direction, pending calls, door status, and FSM state.
 
-1. **Read inputs:** the design synchronizes switches and buttons to the FPGA clock and debounces them.
-2. **Register requests:** a floor-switch rising edge becomes a pulse and sets the matching bit in `pending[7:0]`.
-3. **Choose action:** the FSM checks requests above, below, and at the current floor, then selects movement, door service, idle, or emergency behavior.
-4. **Serve a floor:** the controller opens the door at a requested floor and clears that floor's pending request.
-5. **Show status:** the display, LEDs, and RGB indicators show floor, direction, pending calls, door state, and controller status.
-
-## Main controller states
+## Finite state machine
 
 | State | Function |
 |---|---|
-| `IDLE` | Waits for floor requests; can begin auto-parking when enabled. |
-| `MOVE_UP` | Moves upward one floor per FSM enable and stops at requested floors. |
-| `MOVE_DOWN` | Moves downward one floor per FSM enable and stops at requested floors. |
-| `DOOR_OPEN` | Holds the door open while the countdown runs; hold and overweight pause the countdown. |
-| `DOOR_CLOSING` | Completes the closing interval before moving or becoming idle; safety inputs can reopen the door. |
-| `EMERGENCY` | Stops normal FSM operation until the emergency-stop button is pressed again. |
+| IDLE | Waits for a request at the current floor, above, or below. Auto-parking can start after the idle timer expires. |
+| MOVE_UP | Moves upward one floor per movement enable and stops at requested floors. |
+| MOVE_DOWN | Moves downward one floor per movement enable and stops at requested floors. |
+| DOOR_OPEN | Keeps the door open while the timer counts down. Door hold and overweight pause the countdown. |
+| DOOR_CLOSING | Runs the closing interval before movement or idle. Hold, obstruction, overweight, or a call at the current floor can reopen the door. |
+| EMERGENCY | Stops normal FSM operation until the emergency-stop button is pressed again. |
 
-## Controls
+## Board controls
 
-| Board input | Function in the RTL |
+| Input | Function |
 |---|---|
-| `SW[7:0]` | Request floors 0–7 respectively; for example, `SW3` requests floor 3. |
-| `SW[8]` | Select normal or fast timing. |
-| `SW[9]` | Maintenance mode: accepts floor 0 requests and suppresses calls for floors 1–7. |
-| `SW[10]` | Enables auto-parking toward floor 0 after idle time. |
-| `SW[11]` | Replaces pending calls with a floor-0 request (fire-recall request). |
-| `BTNC` | Emergency-stop toggle: enter emergency, then press again to return to idle. |
-| `BTNU` | Hold the door open by reloading its timer. |
-| `BTND` | Request force-close while the door is open. |
-| `BTNL` | Obstruction input; reopens a closing door. |
-| `BTNR` | Overweight input; blocks departure and pauses door countdown. |
-| `CPU_RESETN` | Active-low master reset. |
+| SW[7:0] | Request floors 0 through 7 respectively. For example, SW3 requests floor 3. |
+| SW[8] | Select normal or fast timing. |
+| SW[9] | Maintenance mode: accepts floor 0 requests and suppresses requests for floors 1–7. |
+| SW[10] | Enables auto-parking toward floor 0 after idle time. |
+| SW[11] | Fire-recall request: replaces pending calls with a request for floor 0. |
+| BTNC | Emergency-stop toggle: press once to enter emergency, then again to return to idle. |
+| BTNU | Holds the door open by reloading its timer. |
+| BTND | Requests force-close while the door is open. |
+| BTNL | Obstruction input; reopens the door while it is closing. |
+| BTNR | Overweight input; blocks departure and pauses the open-door countdown. |
+| CPU_RESETN | Active-low master reset. |
+
 ## Board outputs
 
-- **`LED[7:0]`** — pending floor calls.
-- **`LED[12:8]`** — door-timer bar indication.
-- **`LED[13]`** — door-open state.
-- **`LED[14]` / `LED[15]`** — blinking down/up movement indicators.
-- **`AN[7:0]`, `SEG[6:0]`** — multiplexed display for current floor, direction, target, and status.
-- **`rgb16`, `rgb17`** — state-dependent RGB status indicators.
-- **`dp`** — held high (decimal point off for an active-low display).
+- **LED[7:0]** — pending floor requests; each bit represents one floor.
+- **LED[12:8]** — door-timer bar indication.
+- **LED[13]** — door-open indicator.
+- **LED[14]** — blinking indicator while moving down.
+- **LED[15]** — blinking indicator while moving up.
+- **AN[7:0] and SEG[6:0]** — multiplexed display for current floor, direction, target floor, and status.
+- **rgb16 and rgb17** — RGB status indicators driven by the FSM state.
+- **dp** — held high, turning off the decimal point for the active-low display.
 
-## Timing behavior
+## Timing design
 
-Defaults assume a 100 MHz input clock.
+Default timing assumes a 100 MHz input clock.
 
 | Activity | Default |
 |---|---:|
-| Floor travel, normal | 2.0 seconds per floor |
-| Floor travel, fast | 0.5 seconds per floor |
-| Door timer, normal | Five 1-second steps |
-| Door timer, fast | Five 0.25-second steps |
+| Travel between floors, normal mode | 2.0 seconds per floor |
+| Travel between floors, fast mode | 0.5 seconds per floor |
+| Door timer, normal mode | Five 1-second steps |
+| Door timer, fast mode | Five 0.25-second steps |
 | Input debounce | Approximately 11 ms after a stable input change |
 | Display scan enable | Approximately 763 Hz per digit step |
-| Direction LED toggle | Approximately 6 Hz |
+| Direction indicator | Approximately 6 Hz blink |
 
-The timing limits are parameters in `elevator_top`, which also makes it easier to adjust the design for different clock rates or hardware demonstrations.
+Timing limits are parameters on elevator_top and are passed to clk_en_gen. Slower operations use clock-enable pulses instead of separate generated clocks.
 
-## Xilinx Vivado and board setup
+## Xilinx Vivado implementation
 
-1. Create a Vivado RTL project for the Nexys A7-100T part `xc7a100tcsg324-1`.
-2. Add the Verilog source and set `elevator_top` as the top module.
-3. Add an `.xdc` constraints file matching the Nexys A7 pins and the top-level port names.
+The design targets the Nexys A7-100T FPGA, part xc7a100tcsg324-1.
+
+1. Create a Vivado RTL project for the target part.
+2. Add the Verilog source and select elevator_top as the top module.
+3. Add an XDC constraints file that maps top-level ports to the correct board pins.
 4. Run synthesis and implementation, generate the bitstream, and program the FPGA.
-5. Release reset, set a floor switch, and observe the physical board outputs.
+5. Release reset, set one or more floor-request switches, and observe the board outputs.
 
-Use a constraints file that matches the actual board and the port names in the project. The RTL alone does not specify FPGA pin locations.
+The XDC constraints must match the actual board and the top-level port names. The RTL does not define FPGA pin locations.
 
+## Important implementation details
 
-
-## Implementation notes
-
-- This project uses **Xilinx Vivado** and targets the Nexys A7-100T as described in the supplied project text. If your actual board is a different Xilinx board, update the device, constraints, and README board name.
-- `SW[11]` is implemented as a floor-0 request that replaces the current pending-call vector. It is not wired as a dedicated FSM priority input.
-- The controller is an FPGA demonstration project. It does not drive real elevator motors or certified safety equipment.
+- The design uses one clock domain. Clock-enable pulses control slower functions.
+- Switches and buttons pass through two flip-flops for synchronization before debounce and event detection.
+- Floor-call switches create a pulse on a debounced rising edge. The request remains pending until the controller clears it.
+- SW[11] replaces the pending-call vector with a floor-0 request. It is implemented in request_latch, not as a separate emergency-priority input to the FSM.
+- This is an FPGA controller demonstration. It does not drive real elevator motors, doors, or certified safety systems.
