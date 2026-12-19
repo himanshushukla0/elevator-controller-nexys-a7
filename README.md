@@ -131,19 +131,7 @@ The timing limits are parameters in `elevator_top`, which also makes it easier t
 
 Use a constraints file that matches the actual board and the port names in the project. The RTL alone does not specify FPGA pin locations.
 
-## Repository layout
 
-Update this example to reflect the files you actually commit:
-
-```text
-.
-├── elevator_top.v
-├── nexys_a7_elevator.xdc
-├── docs/
-│   └── vivado-schematic.png
-├── video-link.md
-└── README.md
-```
 
 ## Implementation notes
 
