@@ -1,6 +1,8 @@
 # 8-Floor Elevator Controller
 
 A Verilog elevator controller implemented in **Xilinx Vivado** for the **Digilent Nexys A7-100T** FPGA board, based on the Artix-7 XC7A100T-1CSG324C. The design models an elevator serving eight floors (0–7), records floor requests, selects a travel direction, controls door timing, and responds to safety-related inputs.
+<img width="1897" height="1058" alt="Screenshot 2026-12-19 233604" src="https://github.com/user-attachments/assets/5ad0f2f2-7ecb-40c6-918b-1c373b20e5f5" />
+
 
 ## Project overview
 
